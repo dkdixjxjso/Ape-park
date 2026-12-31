@@ -1,0 +1,74 @@
+name: Build APK
+on: workflow_dispatch
+
+env:
+  GODOT: 4.6-stable
+  VENDORS: 5.2.1-stable
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Get Godot, export templates and the VR plugin
+        run: |
+          set -e
+          G=https://github.com/godotengine/godot-builds/releases/download/$GODOT
+          curl -fsSLo godot.zip $G/Godot_v${GODOT}_linux.x86_64.zip
+          curl -fsSLo templates.tpz $G/Godot_v${GODOT}_export_templates.tpz
+          curl -fsSLo vendors.zip https://github.com/GodotVR/godot_openxr_vendors/releases/download/$VENDORS/godotopenxrvendorsaddon.zip
+          unzip -q godot.zip
+          mv Godot_v${GODOT}_linux.x86_64 godot
+          T=$HOME/.local/share/godot/export_templates/${GODOT/-/.}
+          mkdir -p $T
+          unzip -q templates.tpz
+          mv templates/* $T/
+          unzip -q ape_park.zip
+          unzip -q vendors.zip -d vendors
+          mkdir -p ape_park/addons
+          cp -r "$(find vendors -type d -name godotopenxrvendors | head -1)" ape_park/addons/
+
+      - name: Configure and export
+        run: |
+          set -e
+          keytool -genkeypair -keystore $HOME/debug.keystore -alias androiddebugkey \
+            -storepass android -keypass android -keyalg RSA -validity 10000 -dname CN=Debug
+          mkdir -p $HOME/.config/godot
+          cat > $HOME/.config/godot/editor_settings-4.6.tres <<CFG
+          [gd_resource type="EditorSettings" format=3]
+
+          [resource]
+          export/android/java_sdk_path = "$JAVA_HOME"
+          export/android/android_sdk_path = "$ANDROID_HOME"
+          CFG
+          cat > ape_park/export_presets.cfg <<'CFG'
+          [preset.0]
+          name="Quest"
+          platform="Android"
+          runnable=true
+          export_filter="all_resources"
+          export_path=""
+
+          [preset.0.options]
+          gradle_build/use_gradle_build=true
+          architectures/arm64-v8a=true
+          package/unique_name="com.example.apepark"
+          xr_features/xr_mode=1
+          xr_features/enable_meta_plugin=true
+          CFG
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PATH=$HOME/debug.keystore
+          export GODOT_ANDROID_KEYSTORE_DEBUG_USER=androiddebugkey
+          export GODOT_ANDROID_KEYSTORE_DEBUG_PASSWORD=android
+          ./godot --headless --path ape_park --import
+          ./godot --headless --path ape_park --install-android-build-template --export-debug Quest $PWD/ape_park.apk
+          test -f ape_park.apk
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ape_park_apk
+          path: ape_park.apk
